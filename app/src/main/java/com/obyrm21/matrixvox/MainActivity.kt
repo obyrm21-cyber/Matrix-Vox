@@ -10,6 +10,10 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ImageView
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.widget.TextView
 import org.eclipse.paho.client.mqttv3.*
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
@@ -42,17 +46,29 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(28, 32, 28, 32)
+            setPadding(28, 26, 28, 26)
+            setBackgroundColor(Color.rgb(8, 20, 38))
         }
+        root.addView(ImageView(this).apply {
+            setImageResource(R.drawable.vox_logo)
+            contentDescription = "MATRIX VOX logo"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(116, 116).apply { bottomMargin = 12 })
         root.addView(TextView(this).apply {
             text = "MATRIX VOX"
-            textSize = 30f
+            textSize = 29f
+            letterSpacing = 0.12f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "Hear. Connect. Anywhere."
-            textSize = 14f
+            text = "HEAR. CONNECT. ANYWHERE."
+            textSize = 11f
+            letterSpacing = 0.16f
+            setTextColor(Color.rgb(32, 199, 255))
             gravity = Gravity.CENTER
+            setPadding(0, 5, 0, 12)
         })
         room = EditText(this).apply {
             hint = "Oda kodu (6-12 karakter)"
@@ -65,7 +81,16 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, 22, 0, 22)
         }
-        root.addView(room, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 28 })
+        room.setTextColor(Color.WHITE)
+        room.setHintTextColor(Color.rgb(135, 158, 184))
+        room.setSingleLine(true)
+        room.setPadding(18, 14, 18, 14)
+        room.background = GradientDrawable().apply {
+            setColor(Color.rgb(17, 38, 63))
+            cornerRadius = 18f
+            setStroke(1, Color.rgb(35, 105, 145))
+        }
+        root.addView(room, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 20; bottomMargin = 14 })
         root.addView(Button(this).apply {
             text = "ODA OLUŞTUR"
             setOnClickListener {
@@ -92,10 +117,34 @@ class MainActivity : Activity() {
         })
         root.addView(status)
         setContentView(root)
+        styleButtons(root)
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
         }
+    }
+
+    private fun styleButtons(root: LinearLayout) {
+        for (i in 0 until root.childCount) {
+            val view = root.getChildAt(i)
+            if (view is Button) {
+                view.isAllCaps = false
+                view.textSize = 14f
+                view.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                view.setTextColor(Color.WHITE)
+                view.background = GradientDrawable().apply {
+                    setColor(if (i == 1) Color.rgb(0, 153, 214) else Color.rgb(17, 43, 70))
+                    cornerRadius = 18f
+                    setStroke(1, Color.rgb(32, 150, 205))
+                }
+                view.setPadding(18, 13, 18, 13)
+                view.layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = 7
+                    bottomMargin = 7
+                }
+            }
+        }
+        status.setTextColor(Color.rgb(145, 207, 232))
     }
 
     private fun begin(code: String, caller: Boolean) {
