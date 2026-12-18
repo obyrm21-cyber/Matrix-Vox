@@ -306,9 +306,9 @@ class MainActivity : Activity() {
 
     // Keep voice mono and enable Opus in-band FEC so short packet losses are less audible.
     private fun tunedDescription(desc: SessionDescription): SessionDescription {
-        val lines = desc.description.split("\\r?\\n").toMutableList()
+        val lines = desc.description.split(Regex("\\r?\\n")).toMutableList()
         val payload = lines.firstNotNullOfOrNull { line ->
-            Regex("^a=rtpmap:(\\\\d+) opus/48000", RegexOption.IGNORE_CASE)
+            Regex("^a=rtpmap:(\\d+) opus/48000", RegexOption.IGNORE_CASE)
                 .find(line)?.groupValues?.get(1)
         } ?: return desc
         val prefix = "a=fmtp:$payload"
@@ -331,7 +331,7 @@ class MainActivity : Activity() {
             val rtpIndex = lines.indexOfFirst { it.startsWith("a=rtpmap:$payload ") }
             if (rtpIndex >= 0) lines.add(rtpIndex + 1, fmtp)
         }
-        return SessionDescription(desc.type, lines.joinToString("\\r\\n"))
+        return SessionDescription(desc.type, lines.joinToString("\r\n"))
     }
 
     private fun publishLocalDescription() {
