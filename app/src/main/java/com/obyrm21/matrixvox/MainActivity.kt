@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Bundle
 import android.view.Gravity
 import android.view.WindowManager
@@ -28,6 +29,7 @@ class MainActivity : Activity() {
     private var mqtt: MqttAsyncClient? = null
     private var peer: PeerConnection? = null
     private var factory: PeerConnectionFactory? = null
+    private var audioDeviceModule: JavaAudioDeviceModule? = null
     private var source: AudioSource? = null
     private var track: AudioTrack? = null
     private var topic = ""
@@ -166,11 +168,19 @@ class MainActivity : Activity() {
                 PeerConnectionFactory.InitializationOptions.builder(this).createInitializationOptions()
             )
             val adm = JavaAudioDeviceModule.builder(this)
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 .setUseHardwareAcousticEchoCanceler(true)
                 .setUseHardwareNoiseSuppressor(true)
                 .createAudioDeviceModule()
+            audioDeviceModule = adm
             factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
-            source = factory!!.createAudioSource(MediaConstraints())
+            val captureConstraints = MediaConstraints().apply {
+                mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "false"))
+                mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
+            }
+            source = factory!!.createAudioSource(captureConstraints)
             track = factory!!.createAudioTrack("matrix-vox-audio", source)
             track?.setEnabled(true)
 
@@ -255,7 +265,7 @@ class MainActivity : Activity() {
                     override fun onSetFailure(error: String?) {
                         runOnUiThread { setStatus("Teklif kurulamadı: $error") }
                     }
-                }, desc)
+                }, tunedDescription(desc))
             }
             override fun onCreateFailure(error: String?) {
                 runOnUiThread { setStatus("Teklif oluşturulamadı: $error") }
@@ -275,7 +285,7 @@ class MainActivity : Activity() {
                                 if (answer == null) return
                                 peer?.setLocalDescription(object : SdpObserverAdapter() {
                                     override fun onSetSuccess() { publishLocalDescription() }
-                                }, answer)
+                                }, tunedDescription(answer))
                             }
                         }, MediaConstraints())
                     }
@@ -292,6 +302,36 @@ class MainActivity : Activity() {
                 if (peer?.remoteDescription == null) queuedIce.add(ice) else peer?.addIceCandidate(ice)
             }
         }
+    }
+
+    // Keep voice mono and enable Opus in-band FEC so short packet losses are less audible.
+    private fun tunedDescription(desc: SessionDescription): SessionDescription {
+        val lines = desc.description.split("\\r?\\n").toMutableList()
+        val payload = lines.firstNotNullOfOrNull { line ->
+            Regex("^a=rtpmap:(\\\\d+) opus/48000", RegexOption.IGNORE_CASE)
+                .find(line)?.groupValues?.get(1)
+        } ?: return desc
+        val prefix = "a=fmtp:$payload"
+        val index = lines.indexOfFirst { it.startsWith("$prefix ") }
+        val settings = linkedMapOf<String, String>()
+        if (index >= 0) {
+            lines[index].substringAfter(' ').split(';').forEach { part ->
+                val pair = part.trim().split('=', limit = 2)
+                if (pair.size == 2) settings[pair[0]] = pair[1]
+            }
+        }
+        settings["maxaveragebitrate"] = "32000"
+        settings["useinbandfec"] = "1"
+        settings["usedtx"] = "0"
+        settings["stereo"] = "0"
+        settings["sprop-stereo"] = "0"
+        val fmtp = "$prefix " + settings.entries.joinToString(";") { "${it.key}=${it.value}" }
+        if (index >= 0) lines[index] = fmtp
+        else {
+            val rtpIndex = lines.indexOfFirst { it.startsWith("a=rtpmap:$payload ") }
+            if (rtpIndex >= 0) lines.add(rtpIndex + 1, fmtp)
+        }
+        return SessionDescription(desc.type, lines.joinToString("\\r\\n"))
     }
 
     private fun publishLocalDescription() {
@@ -327,7 +367,7 @@ class MainActivity : Activity() {
         mqtt = null
         try { peer?.close(); peer?.dispose() } catch (_: Exception) {}
         peer = null
-        try { track?.dispose(); source?.dispose(); factory?.dispose() } catch (_: Exception) {}
+        try { track?.dispose(); source?.dispose(); factory?.dispose(); audioDeviceModule?.release() } catch (_: Exception) {}
         track = null
         source = null
         factory = null
