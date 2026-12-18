@@ -1,0 +1,296 @@
+package com.obyrm21.matrixvox
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Bundle
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.eclipse.paho.client.mqttv3.*
+import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
+import org.json.JSONObject
+import org.webrtc.*
+import org.webrtc.audio.JavaAudioDeviceModule
+import java.util.UUID
+
+class MainActivity : Activity() {
+    private lateinit var status: TextView
+    private lateinit var room: EditText
+    private var mqtt: MqttAsyncClient? = null
+    private var peer: PeerConnection? = null
+    private var factory: PeerConnectionFactory? = null
+    private var source: AudioSource? = null
+    private var track: AudioTrack? = null
+    private var topic = ""
+    private var clientId = ""
+    private var muted = false
+    private val queuedIce = mutableListOf<IceCandidate>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        (getSystemService(AUDIO_SERVICE) as AudioManager).apply {
+            mode = AudioManager.MODE_IN_COMMUNICATION
+            isSpeakerphoneOn = true
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(28, 32, 28, 32)
+        }
+        root.addView(TextView(this).apply {
+            text = "MATRIX VOX"
+            textSize = 30f
+            gravity = Gravity.CENTER
+        })
+        root.addView(TextView(this).apply {
+            text = "Hear. Connect. Anywhere."
+            textSize = 14f
+            gravity = Gravity.CENTER
+        })
+        room = EditText(this).apply {
+            hint = "Oda kodu (6-12 karakter)"
+            singleLine = true
+            textSize = 18f
+        }
+        status = TextView(this).apply {
+            text = "Hazır"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, 22, 0, 22)
+        }
+        root.addView(room, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 28 })
+        root.addView(Button(this).apply {
+            text = "ODA OLUŞTUR"
+            setOnClickListener {
+                val code = UUID.randomUUID().toString().replace("-", "").take(8).uppercase()
+                room.setText(code)
+                begin(code, true)
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "KODA BAĞLAN"
+            setOnClickListener { begin(room.text.toString().trim().uppercase(), false) }
+        })
+        root.addView(Button(this).apply {
+            text = "MİKROFONU KAPAT / AÇ"
+            setOnClickListener {
+                muted = !muted
+                track?.setEnabled(!muted)
+                setStatus(if (muted) "Mikrofon kapalı" else "Mikrofon açık")
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "BAĞLANTIYI KES"
+            setOnClickListener { stopSession() }
+        })
+        root.addView(status)
+        setContentView(root)
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
+        }
+    }
+
+    private fun begin(code: String, caller: Boolean) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            setStatus("Mikrofon izni gerekli")
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
+            return
+        }
+        if (code.length !in 6..12) {
+            setStatus("Oda kodu 6-12 karakter olmalı")
+            return
+        }
+        stopSession()
+        topic = "matrixvox/v1/$code/signal"
+        clientId = "vox-" + UUID.randomUUID().toString().replace("-", "").take(20)
+        setStatus("Ses motoru hazırlanıyor…")
+        try {
+            PeerConnectionFactory.initialize(
+                PeerConnectionFactory.InitializationOptions.builder(this).createInitializationOptions()
+            )
+            val adm = JavaAudioDeviceModule.builder(this)
+                .setUseHardwareAcousticEchoCanceler(true)
+                .setUseHardwareNoiseSuppressor(true)
+                .createAudioDeviceModule()
+            factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
+            source = factory!!.createAudioSource(MediaConstraints())
+            track = factory!!.createAudioTrack("matrix-vox-audio", source)
+            track?.setEnabled(true)
+
+            val servers = listOf(
+                PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+            )
+            val config = PeerConnection.RTCConfiguration(servers).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            }
+            peer = factory!!.createPeerConnection(config, object : PeerConnection.Observer {
+                override fun onSignalingChange(state: PeerConnection.SignalingState) {}
+                override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                    runOnUiThread { setStatus("Ses bağlantısı: $state") }
+                }
+                override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+                override fun onIceCandidate(candidate: IceCandidate) {
+                    send(JSONObject().put("type", "ice").put("mid", candidate.sdpMid)
+                        .put("line", candidate.sdpMLineIndex).put("candidate", candidate.sdp))
+                }
+                override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
+                override fun onAddStream(stream: MediaStream) {}
+                override fun onRemoveStream(stream: MediaStream) {}
+                override fun onDataChannel(channel: DataChannel) {}
+                override fun onRenegotiationNeeded() {}
+                override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {}
+                override fun onTrack(transceiver: RtpTransceiver) {}
+            })
+            peer?.addTrack(track, listOf("vox-audio"))
+            connectSignal(caller)
+        } catch (e: Exception) {
+            setStatus("Başlatma hatası: ${e.message}")
+        }
+    }
+
+    private fun connectSignal(caller: Boolean) {
+        try {
+            val client = MqttAsyncClient("ssl://broker.emqx.io:8883", clientId, MemoryPersistence())
+            mqtt = client
+            client.setCallback(object : MqttCallback {
+                override fun connectionLost(cause: Throwable?) {
+                    runOnUiThread { setStatus("Sinyal sunucusu bağlantısı kesildi") }
+                }
+                override fun messageArrived(topicName: String?, message: MqttMessage?) {
+                    val data = JSONObject(String(message?.payload ?: return, Charsets.UTF_8))
+                    if (data.optString("from") == clientId) return
+                    runOnUiThread { receive(data) }
+                }
+                override fun deliveryComplete(token: IMqttDeliveryToken?) {}
+            })
+            val options = MqttConnectOptions().apply {
+                isCleanSession = true
+                isAutomaticReconnect = true
+                connectionTimeout = 15
+                keepAliveInterval = 30
+            }
+            client.connect(options, null, object : IMqttActionListener {
+                override fun onSuccess(token: IMqttToken?) {
+                    client.subscribe(topic, 1)
+                    runOnUiThread {
+                        if (caller) makeOffer()
+                        else setStatus("Oda dinleniyor • Karşı telefonun bağlanması bekleniyor")
+                    }
+                }
+                override fun onFailure(token: IMqttToken?, error: Throwable?) {
+                    runOnUiThread { setStatus("Sinyal bağlantı hatası: ${error?.message}") }
+                }
+            })
+        } catch (e: Exception) {
+            setStatus("Sinyal hatası: ${e.message}")
+        }
+    }
+
+    private fun makeOffer() {
+        peer?.createOffer(object : SdpObserverAdapter() {
+            override fun onCreateSuccess(desc: SessionDescription?) {
+                if (desc == null) return
+                peer?.setLocalDescription(object : SdpObserverAdapter() {
+                    override fun onSetSuccess() {
+                        send(JSONObject().put("type", "offer").put("sdp", desc.description))
+                        runOnUiThread { setStatus("Oda açık • Diğer telefonda kodu gir") }
+                    }
+                    override fun onSetFailure(error: String?) {
+                        runOnUiThread { setStatus("Teklif kurulamadı: $error") }
+                    }
+                }, desc)
+            }
+            override fun onCreateFailure(error: String?) {
+                runOnUiThread { setStatus("Teklif oluşturulamadı: $error") }
+            }
+        }, MediaConstraints())
+    }
+
+    private fun receive(data: JSONObject) {
+        when (data.optString("type")) {
+            "offer" -> {
+                val offer = SessionDescription(SessionDescription.Type.OFFER, data.getString("sdp"))
+                peer?.setRemoteDescription(object : SdpObserverAdapter() {
+                    override fun onSetSuccess() {
+                        flushIce()
+                        peer?.createAnswer(object : SdpObserverAdapter() {
+                            override fun onCreateSuccess(answer: SessionDescription?) {
+                                if (answer == null) return
+                                peer?.setLocalDescription(object : SdpObserverAdapter() {
+                                    override fun onSetSuccess() {
+                                        send(JSONObject().put("type", "answer").put("sdp", answer.description))
+                                    }
+                                }, answer)
+                            }
+                        }, MediaConstraints())
+                    }
+                }, offer)
+            }
+            "answer" -> {
+                val answer = SessionDescription(SessionDescription.Type.ANSWER, data.getString("sdp"))
+                peer?.setRemoteDescription(object : SdpObserverAdapter() {
+                    override fun onSetSuccess() { flushIce() }
+                }, answer)
+            }
+            "ice" -> {
+                val ice = IceCandidate(data.optString("mid"), data.optInt("line"), data.getString("candidate"))
+                if (peer?.remoteDescription == null) queuedIce.add(ice) else peer?.addIceCandidate(ice)
+            }
+        }
+    }
+
+    private fun flushIce() {
+        queuedIce.toList().forEach { peer?.addIceCandidate(it) }
+        queuedIce.clear()
+    }
+
+    private fun send(data: JSONObject) {
+        try {
+            data.put("from", clientId)
+            val msg = MqttMessage(data.toString().toByteArray(Charsets.UTF_8)).apply { qos = 1 }
+            mqtt?.publish(topic, msg)
+        } catch (_: Exception) {
+            runOnUiThread { setStatus("Sinyal gönderilemedi") }
+        }
+    }
+
+    private fun stopSession() {
+        try { mqtt?.disconnect() } catch (_: Exception) {}
+        try { mqtt?.close() } catch (_: Exception) {}
+        mqtt = null
+        try { peer?.close(); peer?.dispose() } catch (_: Exception) {}
+        peer = null
+        try { track?.dispose(); source?.dispose(); factory?.dispose() } catch (_: Exception) {}
+        track = null
+        source = null
+        factory = null
+        queuedIce.clear()
+        muted = false
+        setStatus("Bağlantı kapatıldı")
+    }
+
+    private fun setStatus(message: String) {
+        if (::status.isInitialized) status.text = message
+    }
+
+    override fun onDestroy() {
+        stopSession()
+        (getSystemService(AUDIO_SERVICE) as AudioManager).mode = AudioManager.MODE_NORMAL
+        super.onDestroy()
+    }
+
+    private open class SdpObserverAdapter : SdpObserver {
+        override fun onCreateSuccess(desc: SessionDescription?) {}
+        override fun onSetSuccess() {}
+        override fun onCreateFailure(error: String?) {}
+        override fun onSetFailure(error: String?) {}
+    }
+}
