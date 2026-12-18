@@ -2,6 +2,10 @@ package com.obyrm21.matrixvox
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.widget.ImageView as AndroidImageView
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.MediaRecorder
@@ -19,6 +23,11 @@ import android.widget.TextView
 import org.eclipse.paho.client.mqttv3.*
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.json.JSONObject
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import org.webrtc.*
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.UUID
@@ -37,6 +46,13 @@ class MainActivity : Activity() {
     private var muted = false
     private var lastSentDescription = ""
     private val queuedIce = mutableListOf<IceCandidate>()
+    private val qrScanner = registerForActivityResult(ScanContract()) { result ->
+        if (result.contents != null) {
+            val scanned = result.contents.trim().substringAfter("MATRIXVOX|", result.contents.trim()).uppercase()
+            room.setText(scanned)
+            begin(scanned, false)
+        } else setStatus("QR taraması iptal edildi")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,10 +115,31 @@ class MainActivity : Activity() {
                 val code = UUID.randomUUID().toString().replace("-", "").take(8).uppercase()
                 room.setText(code)
                 begin(code, true)
+                showRoomQr(code)
             }
         })
         root.addView(Button(this).apply {
-            text = "KODA BAĞLAN"
+            text = "QR İLE BAĞLAN"
+            setOnClickListener {
+                val options = ScanOptions().apply {
+                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    setPrompt("MATRIX VOX oda QR kodunu okut")
+                    setBeepEnabled(false)
+                    setOrientationLocked(false)
+                }
+                qrScanner.launch(options)
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "QR KODU GÖSTER"
+            setOnClickListener {
+                val code = room.text.toString().trim().uppercase()
+                if (code.length in 6..12) showRoomQr(code)
+                else setStatus("Önce oda oluştur")
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "KODLA BAĞLAN"
             setOnClickListener { begin(room.text.toString().trim().uppercase(), false) }
         })
         root.addView(Button(this).apply {
@@ -147,6 +184,30 @@ class MainActivity : Activity() {
             }
         }
         status.setTextColor(Color.rgb(145, 207, 232))
+    }
+
+    private fun showRoomQr(code: String) {
+        try {
+            val hints = mapOf(EncodeHintType.MARGIN to 2)
+            val matrix = QRCodeWriter().encode("MATRIXVOX|$code", BarcodeFormat.QR_CODE, 640, 640, hints)
+            val bitmap = Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888)
+            for (x in 0 until 640) for (y in 0 until 640) {
+                bitmap.setPixel(x, y, if (matrix[x, y]) AndroidColor.BLACK else AndroidColor.WHITE)
+            }
+            val image = AndroidImageView(this).apply {
+                setImageBitmap(bitmap)
+                setPadding(24, 24, 24, 24)
+                adjustViewBounds = true
+            }
+            AlertDialog.Builder(this)
+                .setTitle("MATRIX VOX • Oda QR")
+                .setMessage("Diğer telefonda “QR İLE BAĞLAN” düğmesine basıp bu kodu okut.")
+                .setView(image)
+                .setPositiveButton("KAPAT", null)
+                .show()
+        } catch (e: Exception) {
+            setStatus("QR oluşturulamadı: ${e.message}")
+        }
     }
 
     private fun begin(code: String, caller: Boolean) {
@@ -234,9 +295,17 @@ class MainActivity : Activity() {
                     runOnUiThread { setStatus("Sinyal sunucusu bağlantısı kesildi") }
                 }
                 override fun messageArrived(topicName: String?, message: MqttMessage?) {
-                    val data = JSONObject(String(message?.payload ?: return, Charsets.UTF_8))
-                    if (data.optString("from") == clientId) return
-                    runOnUiThread { receive(data) }
+                    try {
+                        val payload = message?.payload ?: return
+                        val data = JSONObject(String(payload, Charsets.UTF_8))
+                        if (data.optString("from") == clientId) return
+                        runOnUiThread {
+                            try { receive(data) }
+                            catch (e: Exception) { setStatus("Sinyal verisi hatası: ${e.message}") }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { setStatus("Geçersiz bağlantı verisi alındı") }
+                    }
                 }
                 override fun deliveryComplete(token: IMqttDeliveryToken?) {}
             })
