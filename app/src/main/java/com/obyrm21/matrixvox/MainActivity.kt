@@ -205,8 +205,18 @@ class MainActivity : Activity() {
                 override fun onRemoveStream(stream: MediaStream) {}
                 override fun onDataChannel(channel: DataChannel) {}
                 override fun onRenegotiationNeeded() {}
-                override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {}
-                override fun onTrack(transceiver: RtpTransceiver) {}
+                override fun onAddTrack(receiver: RtpReceiver, streams: Array<out MediaStream>) {
+                    (receiver.track() as? AudioTrack)?.apply {
+                        setEnabled(true)
+                        setVolume(1.0)
+                    }
+                }
+                override fun onTrack(transceiver: RtpTransceiver) {
+                    (transceiver.receiver.track() as? AudioTrack)?.apply {
+                        setEnabled(true)
+                        setVolume(1.0)
+                    }
+                }
             })
             peer?.addTrack(track, listOf("vox-audio"))
             connectSignal(caller)
