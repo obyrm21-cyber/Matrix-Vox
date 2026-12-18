@@ -56,7 +56,7 @@ class MainActivity : Activity() {
         })
         room = EditText(this).apply {
             hint = "Oda kodu (6-12 karakter)"
-            singleLine = true
+            maxLines = 1
             textSize = 18f
         }
         status = TextView(this).apply {
