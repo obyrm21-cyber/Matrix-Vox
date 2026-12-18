@@ -231,15 +231,15 @@ class MainActivity : Activity() {
             val adm = JavaAudioDeviceModule.builder(this)
                 .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 .setUseHardwareAcousticEchoCanceler(true)
-                .setUseHardwareNoiseSuppressor(true)
+                .setUseHardwareNoiseSuppressor(false)
                 .createAudioDeviceModule()
             audioDeviceModule = adm
             factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
             val captureConstraints = MediaConstraints().apply {
                 mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
-                mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "false"))
                 mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "false"))
-                mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "false"))
             }
             source = factory!!.createAudioSource(captureConstraints)
             track = factory!!.createAudioTrack("matrix-vox-audio", source)
