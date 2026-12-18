@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private var topic = ""
     private var clientId = ""
     private var muted = false
+    private var lastSentDescription = ""
     private val queuedIce = mutableListOf<IceCandidate>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -136,11 +137,10 @@ class MainActivity : Activity() {
                     runOnUiThread { setStatus("Ses bağlantısı: $state") }
                 }
                 override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
-                override fun onIceCandidate(candidate: IceCandidate) {
-                    send(JSONObject().put("type", "ice").put("mid", candidate.sdpMid)
-                        .put("line", candidate.sdpMLineIndex).put("candidate", candidate.sdp))
+                override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
+                    if (state == PeerConnection.IceGatheringState.COMPLETE) runOnUiThread { publishLocalDescription() }
                 }
+                override fun onIceCandidate(candidate: IceCandidate) {}
                 override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
                 override fun onAddStream(stream: MediaStream) {}
                 override fun onRemoveStream(stream: MediaStream) {}
@@ -200,7 +200,7 @@ class MainActivity : Activity() {
                 if (desc == null) return
                 peer?.setLocalDescription(object : SdpObserverAdapter() {
                     override fun onSetSuccess() {
-                        send(JSONObject().put("type", "offer").put("sdp", desc.description))
+                        publishLocalDescription()
                         runOnUiThread { setStatus("Oda açık • Diğer telefonda kodu gir") }
                     }
                     override fun onSetFailure(error: String?) {
@@ -225,9 +225,7 @@ class MainActivity : Activity() {
                             override fun onCreateSuccess(answer: SessionDescription?) {
                                 if (answer == null) return
                                 peer?.setLocalDescription(object : SdpObserverAdapter() {
-                                    override fun onSetSuccess() {
-                                        send(JSONObject().put("type", "answer").put("sdp", answer.description))
-                                    }
+                                    override fun onSetSuccess() { publishLocalDescription() }
                                 }, answer)
                             }
                         }, MediaConstraints())
@@ -247,15 +245,27 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun publishLocalDescription() {
+        val desc = peer?.localDescription ?: return
+        if (peer?.iceGatheringState() != PeerConnection.IceGatheringState.COMPLETE) return
+        if (desc.description == lastSentDescription) return
+        lastSentDescription = desc.description
+        val isOffer = desc.type == SessionDescription.Type.OFFER
+        send(JSONObject().put("type", if (isOffer) "offer" else "answer").put("sdp", desc.description), retained = isOffer)
+    }
+
     private fun flushIce() {
         queuedIce.toList().forEach { peer?.addIceCandidate(it) }
         queuedIce.clear()
     }
 
-    private fun send(data: JSONObject) {
+    private fun send(data: JSONObject, retained: Boolean = false) {
         try {
             data.put("from", clientId)
-            val msg = MqttMessage(data.toString().toByteArray(Charsets.UTF_8)).apply { qos = 1 }
+            val msg = MqttMessage(data.toString().toByteArray(Charsets.UTF_8)).apply {
+                qos = 1
+                isRetained = retained
+            }
             mqtt?.publish(topic, msg)
         } catch (_: Exception) {
             runOnUiThread { setStatus("Sinyal gönderilemedi") }
@@ -274,6 +284,7 @@ class MainActivity : Activity() {
         factory = null
         queuedIce.clear()
         muted = false
+        lastSentDescription = ""
         setStatus("Bağlantı kapatıldı")
     }
 
