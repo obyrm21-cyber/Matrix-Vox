@@ -26,8 +26,7 @@ import org.json.JSONObject
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
+import com.journeyapps.barcodescanner.IntentIntegrator
 import org.webrtc.*
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.UUID
@@ -46,13 +45,6 @@ class MainActivity : Activity() {
     private var muted = false
     private var lastSentDescription = ""
     private val queuedIce = mutableListOf<IceCandidate>()
-    private val qrScanner = registerForActivityResult(ScanContract()) { result ->
-        if (result.contents != null) {
-            val scanned = result.contents.trim().substringAfter("MATRIXVOX|", result.contents.trim()).uppercase()
-            room.setText(scanned)
-            begin(scanned, false)
-        } else setStatus("QR taraması iptal edildi")
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -121,13 +113,12 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "QR İLE BAĞLAN"
             setOnClickListener {
-                val options = ScanOptions().apply {
-                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                    setPrompt("MATRIX VOX oda QR kodunu okut")
-                    setBeepEnabled(false)
-                    setOrientationLocked(false)
-                }
-                qrScanner.launch(options)
+                IntentIntegrator(this@MainActivity)
+                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setPrompt("MATRIX VOX oda QR kodunu okut")
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false)
+                    .initiateScan()
             }
         })
         root.addView(Button(this).apply {
@@ -184,6 +175,21 @@ class MainActivity : Activity() {
             }
         }
         status.setTextColor(Color.rgb(145, 207, 232))
+    }
+
+    @Deprecated("Legacy QR scanner result callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        val result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (result != null) {
+            if (result.contents != null) {
+                val raw = result.contents.trim()
+                val scanned = raw.substringAfter("MATRIXVOX|", raw).uppercase()
+                room.setText(scanned)
+                begin(scanned, false)
+            } else setStatus("QR taraması iptal edildi")
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun showRoomQr(code: String) {
