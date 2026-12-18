@@ -112,14 +112,7 @@ class MainActivity : Activity() {
         })
         root.addView(Button(this).apply {
             text = "QR İLE BAĞLAN"
-            setOnClickListener {
-                IntentIntegrator(this@MainActivity)
-                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-                    .setPrompt("MATRIX VOX oda QR kodunu okut")
-                    .setBeepEnabled(false)
-                    .setOrientationLocked(false)
-                    .initiateScan()
-            }
+            setOnClickListener { startQrScan() }
         })
         root.addView(Button(this).apply {
             text = "QR KODU GÖSTER"
@@ -175,6 +168,38 @@ class MainActivity : Activity() {
             }
         }
         status.setTextColor(Color.rgb(145, 207, 232))
+    }
+
+    private fun startQrScan() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 42)
+            return
+        }
+        try {
+            IntentIntegrator(this)
+                .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                .setPrompt("MATRIX VOX oda QR kodunu okut")
+                .setBeepEnabled(false)
+                .setOrientationLocked(false)
+                .initiateScan()
+        } catch (e: Exception) {
+            setStatus("QR tarayıcı açılamadı: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 42) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startQrScan()
+            } else {
+                setStatus("QR için kamera izni verilmedi. Android Ayarları'ndan kamera iznini aç.")
+            }
+        }
     }
 
     @Deprecated("Legacy QR scanner result callback")
