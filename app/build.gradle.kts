@@ -28,4 +28,5 @@ android {
 dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }
