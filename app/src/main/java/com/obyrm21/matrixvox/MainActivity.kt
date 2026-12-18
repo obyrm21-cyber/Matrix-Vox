@@ -26,7 +26,7 @@ import org.json.JSONObject
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
-import com.journeyapps.barcodescanner.IntentIntegrator
+import com.google.zxing.integration.android.IntentIntegrator
 import org.webrtc.*
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.UUID
