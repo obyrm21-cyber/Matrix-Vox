@@ -142,8 +142,19 @@ class MainActivity : Activity() {
         setContentView(root)
         styleButtons(root)
 
+        requestInitialPermissions()
+    }
+
+    private fun requestInitialPermissions() {
+        val missing = mutableListOf<String>()
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.CAMERA)
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
+            missing.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), 43)
         }
     }
 
@@ -199,6 +210,17 @@ class MainActivity : Activity() {
             } else {
                 setStatus("QR için kamera izni verilmedi. Android Ayarları'ndan kamera iznini aç.")
             }
+        } else if (requestCode == 43) {
+            val micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val cameraGranted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            setStatus(
+                when {
+                    micGranted && cameraGranted -> "Mikrofon ve kamera izinleri hazır"
+                    micGranted -> "Mikrofon hazır. QR için kamera izni gerekli."
+                    cameraGranted -> "Kamera hazır. Sesli bağlantı için mikrofon izni gerekli."
+                    else -> "Mikrofon ve kamera izinleri verilmedi. Özellikler için izinleri aç."
+                }
+            )
         }
     }
 
