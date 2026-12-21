@@ -284,7 +284,7 @@ class MainActivity : Activity() {
             val adm = JavaAudioDeviceModule.builder(this)
                 .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
                 .setUseHardwareAcousticEchoCanceler(true)
-                .setUseHardwareNoiseSuppressor(false)
+                .setUseHardwareNoiseSuppressor(true)
                 .createAudioDeviceModule()
             audioDeviceModule = adm
             factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
@@ -452,7 +452,7 @@ class MainActivity : Activity() {
                 if (pair.size == 2) settings[pair[0]] = pair[1]
             }
         }
-        settings["maxaveragebitrate"] = "32000"
+        settings["maxaveragebitrate"] = "48000"
         settings["useinbandfec"] = "1"
         settings["usedtx"] = "0"
         settings["stereo"] = "0"
